@@ -39,11 +39,16 @@ public struct TrackedWindow {
 public final class AccessibilityService: ObservableObject {
     public static let shared = AccessibilityService()
 
-    @Published public private(set) var isAccessibilityTrusted: Bool = AXIsProcessTrusted()
+    @Published public private(set) var isAccessibilityTrusted: Bool
 
+    private let trustProvider: () -> Bool
     private var trustPollTimer: Timer?
     private var preSnapFrames: [String: CGRect] = [:]
     private let messagingTimeoutSeconds: Float = 0.20
+
+    public var isTrustPollingActive: Bool {
+        trustPollTimer != nil
+    }
 
     // Optional private SkyLight/AX symbol to get exact CGWindowID for an AXUIElement when available
     private typealias AXGetWindowFunc = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
@@ -55,26 +60,37 @@ public final class AccessibilityService: ObservableObject {
         return unsafeBitCast(sym, to: AXGetWindowFunc.self)
     }()
 
-    private init() {
-        refreshTrustStatus()
-        startTrustPolling()
+    internal init(trustProvider: @escaping () -> Bool = { AXIsProcessTrusted() }) {
+        self.trustProvider = trustProvider
+        self.isAccessibilityTrusted = trustProvider()
+        _ = refreshTrustStatus()
+    }
+
+    deinit {
+        trustPollTimer?.invalidate()
     }
 
     // MARK: - Trust & Permissions
 
     @discardableResult
     public func refreshTrustStatus() -> Bool {
-        let trusted = AXIsProcessTrusted()
+        let trusted = trustProvider()
+        let applyUpdate = { [weak self] in
+            guard let self else { return }
+            if self.isAccessibilityTrusted != trusted {
+                self.isAccessibilityTrusted = trusted
+            }
+            if trusted {
+                self.stopTrustPolling()
+            } else if self.trustPollTimer == nil {
+                self.startTrustPolling()
+            }
+        }
+
         if Thread.isMainThread {
-            if isAccessibilityTrusted != trusted {
-                isAccessibilityTrusted = trusted
-            }
+            applyUpdate()
         } else {
-            DispatchQueue.main.async {
-                if self.isAccessibilityTrusted != trusted {
-                    self.isAccessibilityTrusted = trusted
-                }
-            }
+            DispatchQueue.main.async(execute: applyUpdate)
         }
         return trusted
     }
@@ -85,14 +101,35 @@ public final class AccessibilityService: ObservableObject {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
-        startTrustPolling()
+        if !refreshTrustStatus() {
+            startTrustPolling()
+        }
     }
 
     private func startTrustPolling() {
-        trustPollTimer?.invalidate()
-        trustPollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            _ = self.refreshTrustStatus()
+        let schedule = { [weak self] in
+            guard let self, !self.isAccessibilityTrusted, self.trustPollTimer == nil else { return }
+            self.trustPollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                _ = self.refreshTrustStatus()
+            }
+        }
+        if Thread.isMainThread {
+            schedule()
+        } else {
+            DispatchQueue.main.async(execute: schedule)
+        }
+    }
+
+    private func stopTrustPolling() {
+        let invalidate = { [weak self] in
+            self?.trustPollTimer?.invalidate()
+            self?.trustPollTimer = nil
+        }
+        if Thread.isMainThread {
+            invalidate()
+        } else {
+            DispatchQueue.main.async(execute: invalidate)
         }
     }
 

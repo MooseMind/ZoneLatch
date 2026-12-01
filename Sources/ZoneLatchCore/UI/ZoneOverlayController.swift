@@ -1,11 +1,17 @@
 import AppKit
+import QuartzCore
 
 public final class ZoneOverlayController: ZoneOverlayPresenting {
     public static let shared = ZoneOverlayController()
 
+    public var idleBufferReleaseDelay: TimeInterval = 3.0
+    public var activePanelCount: Int { panelsByDisplayID.count }
+
     private var panelsByDisplayID: [UInt32: NSPanel] = [:]
     private var viewsByDisplayID: [UInt32: ZoneOverlayCanvasView] = [:]
     private var previewDismissWorkItem: DispatchWorkItem?
+    private var idleReleaseWorkItem: DispatchWorkItem?
+    private var presentationGeneration: UInt64 = 0
     private var isShowingDragOverlay = false
 
     public init() {}
@@ -34,8 +40,11 @@ public final class ZoneOverlayController: ZoneOverlayPresenting {
             return
         }
 
+        presentationGeneration &+= 1
         previewDismissWorkItem?.cancel()
         previewDismissWorkItem = nil
+        idleReleaseWorkItem?.cancel()
+        idleReleaseWorkItem = nil
         isShowingDragOverlay = true
 
         syncPanels(with: displays)
@@ -80,13 +89,22 @@ public final class ZoneOverlayController: ZoneOverlayPresenting {
             DispatchQueue.main.async { self.hideZones() }
             return
         }
+
+        presentationGeneration &+= 1
+        previewDismissWorkItem?.cancel()
+        previewDismissWorkItem = nil
+
         guard isShowingDragOverlay || panelsByDisplayID.values.contains(where: \.isVisible) else {
+            if !panelsByDisplayID.isEmpty && idleReleaseWorkItem == nil {
+                scheduleIdleBufferRelease()
+            }
             return
         }
         isShowingDragOverlay = false
         for panel in panelsByDisplayID.values where panel.isVisible {
             panel.orderOut(nil)
         }
+        scheduleIdleBufferRelease()
     }
 
     /// Flashes a brief non-interactive desktop preview of the active layout(s) when switching layouts or clicking Preview.
@@ -98,6 +116,13 @@ public final class ZoneOverlayController: ZoneOverlayPresenting {
             return
         }
         guard !isShowingDragOverlay else { return }
+
+        presentationGeneration &+= 1
+        let generation = presentationGeneration
+        idleReleaseWorkItem?.cancel()
+        idleReleaseWorkItem = nil
+        previewDismissWorkItem?.cancel()
+        previewDismissWorkItem = nil
 
         let displays = ScreenGeometry.currentDisplays()
         guard !displays.isEmpty else { return }
@@ -132,22 +157,76 @@ public final class ZoneOverlayController: ZoneOverlayPresenting {
             }
         }
 
-        previewDismissWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            guard let self, !self.isShowingDragOverlay else { return }
-            for panel in self.panelsByDisplayID.values where panel.isVisible {
-                NSAnimationContext.runAnimationGroup({ ctx in
-                    ctx.duration = 0.18
+            guard let self,
+                  self.presentationGeneration == generation,
+                  !self.isShowingDragOverlay else { return }
+            let visiblePanels = self.panelsByDisplayID.values.filter(\.isVisible)
+            guard !visiblePanels.isEmpty else {
+                self.scheduleIdleBufferRelease()
+                return
+            }
+
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.18
+                for panel in visiblePanels {
                     panel.animator().alphaValue = 0.0
-                }, completionHandler: {
-                    if !self.isShowingDragOverlay {
+                }
+            }, completionHandler: {
+                DispatchQueue.main.async {
+                    guard self.presentationGeneration == generation,
+                          !self.isShowingDragOverlay else { return }
+                    for panel in visiblePanels {
                         panel.orderOut(nil)
                     }
-                })
-            }
+                    self.scheduleIdleBufferRelease()
+                }
+            })
         }
         previewDismissWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: item)
+    }
+
+    private func scheduleIdleBufferRelease() {
+        idleReleaseWorkItem?.cancel()
+        guard !panelsByDisplayID.isEmpty else {
+            idleReleaseWorkItem = nil
+            return
+        }
+
+        let generation = presentationGeneration
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.presentationGeneration == generation else { return }
+            self.releaseIdlePanels()
+        }
+        idleReleaseWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + idleBufferReleaseDelay, execute: item)
+    }
+
+    /// Releases hidden full-screen overlay `NSPanel` backing buffers when idle to keep RSS low on high-DPI/ultrawide displays.
+    public func releaseIdlePanels() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.releaseIdlePanels() }
+            return
+        }
+        idleReleaseWorkItem?.cancel()
+        idleReleaseWorkItem = nil
+
+        guard !isShowingDragOverlay,
+              !panelsByDisplayID.values.contains(where: \.isVisible),
+              !panelsByDisplayID.isEmpty else {
+            return
+        }
+
+        for panel in panelsByDisplayID.values {
+            panel.orderOut(nil)
+            panel.contentView?.layer?.contents = nil
+            panel.contentView = nil
+            panel.close()
+        }
+        panelsByDisplayID.removeAll()
+        viewsByDisplayID.removeAll()
+        CATransaction.flush()
     }
 
     private func syncPanels(with displays: [DisplayDescriptor]) {

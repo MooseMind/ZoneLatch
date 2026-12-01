@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import XCTest
@@ -446,5 +447,78 @@ final class ZoneLatchTests: XCTestCase {
 
         let files = try FileManager.default.contentsOfDirectory(atPath: tmpDir.path)
         XCTAssertTrue(files.contains { $0.hasPrefix("config.corrupt-") && $0.hasSuffix(".json") })
+    }
+
+    // MARK: - Idle Efficiency (Zero Idle Polling & Overlay Buffer Release)
+
+    func testAccessibilityTrustPollingStopsWhenTrusted() {
+        let alreadyTrusted = AccessibilityService(trustProvider: { true })
+        XCTAssertTrue(alreadyTrusted.isAccessibilityTrusted)
+        XCTAssertFalse(alreadyTrusted.isTrustPollingActive)
+
+        var simulatedTrusted = false
+        let svc = AccessibilityService(trustProvider: { simulatedTrusted })
+        XCTAssertFalse(svc.isAccessibilityTrusted)
+        XCTAssertTrue(svc.isTrustPollingActive)
+
+        simulatedTrusted = true
+        XCTAssertTrue(svc.refreshTrustStatus())
+        XCTAssertTrue(svc.isAccessibilityTrusted)
+        XCTAssertFalse(svc.isTrustPollingActive)
+
+        simulatedTrusted = false
+        XCTAssertFalse(svc.refreshTrustStatus())
+        XCTAssertFalse(svc.isAccessibilityTrusted)
+        XCTAssertTrue(svc.isTrustPollingActive)
+    }
+
+    func testOverlayIdleBufferRelease() {
+        let _ = NSApplication.shared
+
+        let controller = ZoneOverlayController()
+        controller.idleBufferReleaseDelay = 0.08
+
+        let display = DisplayDescriptor(
+            id: "test-disp",
+            displayID: 999,
+            name: "Test Display",
+            frameAppKit: CGRect(x: 0, y: 0, width: 400, height: 300),
+            visibleFrameAppKit: CGRect(x: 0, y: 0, width: 400, height: 300),
+            isPrimary: true
+        )
+        let layout = ZoneLayout.builtInTemplates.first { $0.id == ZoneLayout.columns2ID }!
+
+        controller.showZones(
+            displays: [display],
+            activeDisplay: display,
+            layoutForDisplay: { _ in layout },
+            highlightedZones: Array(layout.zones.prefix(1)),
+            themeColor: .oceanBlue,
+            opacity: 0.9,
+            showDimensions: true
+        )
+        XCTAssertEqual(controller.activePanelCount, 1)
+
+        controller.hideZones()
+        XCTAssertEqual(controller.activePanelCount, 1)
+
+        // Rapid re-show before the idle grace period must cancel panel teardown
+        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        controller.showZones(
+            displays: [display],
+            activeDisplay: display,
+            layoutForDisplay: { _ in layout },
+            highlightedZones: [],
+            themeColor: .oceanBlue,
+            opacity: 0.9,
+            showDimensions: true
+        )
+        RunLoop.main.run(until: Date().addingTimeInterval(0.10))
+        XCTAssertEqual(controller.activePanelCount, 1)
+
+        // Staying hidden past idleBufferReleaseDelay tears down the backing panels
+        controller.hideZones()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.20))
+        XCTAssertEqual(controller.activePanelCount, 0)
     }
 }

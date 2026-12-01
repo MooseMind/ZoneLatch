@@ -2,6 +2,12 @@
 
 All notable changes to ZoneLatch are documented in this file.
 
+## [1.0.2] - 2026-11-30
+
+### Improved
+- **Zero Idle Background Timers & Wakeups:** `AccessibilityService` now automatically stops its `1.5s` permission-check timer as soon as Accessibility access is granted (only polling when permission is missing or revoked), eliminating periodic idle wakeups for better battery life.
+- **Automatic Overlay Backing-Buffer Release:** `ZoneOverlayController` now releases hidden full-screen overlay `NSPanel` surfaces after a short 3-second idle grace period (keeping consecutive drags instant while cutting idle memory usage dramatically on 4K/5K and 32:9 ultrawide displays).
+
 ## [1.0.1] - 2026-11-30
 
 ### Fixed
