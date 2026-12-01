@@ -488,6 +488,17 @@ final class ZoneLatchTests: XCTestCase {
         )
         let layout = ZoneLayout.builtInTemplates.first { $0.id == ZoneLayout.columns2ID }!
 
+        // Helper to count overlay CGWindows owned by this process at floatingWindow + 25
+        let overlayLayer = Int(CGWindowLevelForKey(.floatingWindow)) + 25
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let countOverlayCGWindows: () -> Int = {
+            let list = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+            return list.filter { info in
+                (info[kCGWindowOwnerPID as String] as? Int32) == ownPID &&
+                (info[kCGWindowLayer as String] as? Int) == overlayLayer
+            }.count
+        }
+
         controller.showZones(
             displays: [display],
             activeDisplay: display,
@@ -497,7 +508,9 @@ final class ZoneLatchTests: XCTestCase {
             opacity: 0.9,
             showDimensions: true
         )
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         XCTAssertEqual(controller.activePanelCount, 1)
+        XCTAssertGreaterThanOrEqual(countOverlayCGWindows(), 1)
 
         controller.hideZones()
         XCTAssertEqual(controller.activePanelCount, 1)
@@ -516,9 +529,21 @@ final class ZoneLatchTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.10))
         XCTAssertEqual(controller.activePanelCount, 1)
 
-        // Staying hidden past idleBufferReleaseDelay tears down the backing panels
+        // Staying hidden past idleBufferReleaseDelay — even across redundant mouse-up hideZones() calls —
+        // must still cleanly tear down the backing panels and WindowServer CGWindow
         controller.hideZones()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.20))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        controller.hideZones()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        controller.hideZones()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
         XCTAssertEqual(controller.activePanelCount, 0)
+        _ = NSApp.nextEvent(
+            matching: .any,
+            until: Date().addingTimeInterval(0.05),
+            inMode: .default,
+            dequeue: true
+        )
+        XCTAssertEqual(countOverlayCGWindows(), 0)
     }
 }

@@ -2,6 +2,11 @@
 
 All notable changes to ZoneLatch are documented in this file.
 
+## [1.0.3] - 2026-11-30
+
+### Fixed
+- **Reliable Idle Overlay Surface Teardown:** Fixed a bug where normal mouse clicks shortly after snapping a window sent a redundant `hideZones()` call that invalidated the pending 3-second idle-release timer, preventing hidden overlay `NSPanel` WindowServer `IOSurface` buffers from being freed.
+
 ## [1.0.2] - 2026-11-30
 
 ### Improved

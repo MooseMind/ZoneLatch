@@ -40,46 +40,48 @@ public final class ZoneOverlayController: ZoneOverlayPresenting {
             return
         }
 
-        presentationGeneration &+= 1
-        previewDismissWorkItem?.cancel()
-        previewDismissWorkItem = nil
-        idleReleaseWorkItem?.cancel()
-        idleReleaseWorkItem = nil
-        isShowingDragOverlay = true
+        autoreleasepool {
+            presentationGeneration &+= 1
+            previewDismissWorkItem?.cancel()
+            previewDismissWorkItem = nil
+            idleReleaseWorkItem?.cancel()
+            idleReleaseWorkItem = nil
+            isShowingDragOverlay = true
 
-        syncPanels(with: displays)
+            syncPanels(with: displays)
 
-        for disp in displays {
-            guard let panel = panelsByDisplayID[disp.displayID],
-                  let canvas = viewsByDisplayID[disp.displayID] else {
-                continue
-            }
-            let layout = layoutForDisplay(disp)
-            let isCurrent = (disp.displayID == activeDisplay.displayID)
-
-            canvas.configure(
-                display: disp,
-                layout: layout,
-                highlightedZones: isCurrent ? highlightedZones : [],
-                isActiveDisplay: isCurrent,
-                accentColor: themeColor.nsColor,
-                masterOpacity: CGFloat(opacity),
-                showDimensions: showDimensions,
-                showHeaderBanner: isCurrent
-            )
-
-            if panel.frame != disp.frameAppKit {
-                panel.setFrame(disp.frameAppKit, display: true)
-            }
-            if !panel.isVisible {
-                panel.alphaValue = 0.0
-                panel.orderFrontRegardless()
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.10
-                    panel.animator().alphaValue = 1.0
+            for disp in displays {
+                guard let panel = panelsByDisplayID[disp.displayID],
+                      let canvas = viewsByDisplayID[disp.displayID] else {
+                    continue
                 }
-            } else if panel.alphaValue < 0.99 {
-                panel.alphaValue = 1.0
+                let layout = layoutForDisplay(disp)
+                let isCurrent = (disp.displayID == activeDisplay.displayID)
+
+                canvas.configure(
+                    display: disp,
+                    layout: layout,
+                    highlightedZones: isCurrent ? highlightedZones : [],
+                    isActiveDisplay: isCurrent,
+                    accentColor: themeColor.nsColor,
+                    masterOpacity: CGFloat(opacity),
+                    showDimensions: showDimensions,
+                    showHeaderBanner: isCurrent
+                )
+
+                if panel.frame != disp.frameAppKit {
+                    panel.setFrame(disp.frameAppKit, display: true)
+                }
+                if !panel.isVisible {
+                    panel.alphaValue = 0.0
+                    panel.orderFrontRegardless()
+                    NSAnimationContext.runAnimationGroup { ctx in
+                        ctx.duration = 0.10
+                        panel.animator().alphaValue = 1.0
+                    }
+                } else if panel.alphaValue < 0.99 {
+                    panel.alphaValue = 1.0
+                }
             }
         }
     }
@@ -90,21 +92,27 @@ public final class ZoneOverlayController: ZoneOverlayPresenting {
             return
         }
 
-        presentationGeneration &+= 1
-        previewDismissWorkItem?.cancel()
-        previewDismissWorkItem = nil
+        autoreleasepool {
+            let hadVisibleOrPending = isShowingDragOverlay
+                || previewDismissWorkItem != nil
+                || panelsByDisplayID.values.contains(where: \.isVisible)
 
-        guard isShowingDragOverlay || panelsByDisplayID.values.contains(where: \.isVisible) else {
-            if !panelsByDisplayID.isEmpty && idleReleaseWorkItem == nil {
-                scheduleIdleBufferRelease()
+            guard hadVisibleOrPending else {
+                if !panelsByDisplayID.isEmpty && idleReleaseWorkItem == nil {
+                    scheduleIdleBufferRelease()
+                }
+                return
             }
-            return
+
+            presentationGeneration &+= 1
+            previewDismissWorkItem?.cancel()
+            previewDismissWorkItem = nil
+            isShowingDragOverlay = false
+            for panel in panelsByDisplayID.values where panel.isVisible {
+                panel.orderOut(nil)
+            }
+            scheduleIdleBufferRelease()
         }
-        isShowingDragOverlay = false
-        for panel in panelsByDisplayID.values where panel.isVisible {
-            panel.orderOut(nil)
-        }
-        scheduleIdleBufferRelease()
     }
 
     /// Flashes a brief non-interactive desktop preview of the active layout(s) when switching layouts or clicking Preview.
@@ -115,88 +123,92 @@ public final class ZoneOverlayController: ZoneOverlayPresenting {
             }
             return
         }
-        guard !isShowingDragOverlay else { return }
+        autoreleasepool {
+            guard !isShowingDragOverlay else { return }
 
-        presentationGeneration &+= 1
-        let generation = presentationGeneration
-        idleReleaseWorkItem?.cancel()
-        idleReleaseWorkItem = nil
-        previewDismissWorkItem?.cancel()
-        previewDismissWorkItem = nil
+            presentationGeneration &+= 1
+            let generation = presentationGeneration
+            idleReleaseWorkItem?.cancel()
+            idleReleaseWorkItem = nil
+            previewDismissWorkItem?.cancel()
+            previewDismissWorkItem = nil
 
-        let displays = ScreenGeometry.currentDisplays()
-        guard !displays.isEmpty else { return }
-        syncPanels(with: displays)
+            let displays = ScreenGeometry.currentDisplays()
+            guard !displays.isEmpty else { return }
+            syncPanels(with: displays)
 
-        for disp in displays {
-            if let focusDisplayID, disp.id != focusDisplayID {
-                panelsByDisplayID[disp.displayID]?.orderOut(nil)
-                continue
-            }
-            guard let panel = panelsByDisplayID[disp.displayID],
-                  let canvas = viewsByDisplayID[disp.displayID] else { continue }
-
-            let layout = config.activeLayout(for: disp)
-            canvas.configure(
-                display: disp,
-                layout: layout,
-                highlightedZones: [],
-                isActiveDisplay: true,
-                accentColor: config.overlayColor.nsColor,
-                masterOpacity: CGFloat(config.overlayOpacity),
-                showDimensions: config.showZoneDimensionsOnHover,
-                showHeaderBanner: true,
-                bannerOverride: "Active Layout: \(layout.name) (\(layout.zones.count) Zones)"
-            )
-            panel.setFrame(disp.frameAppKit, display: true)
-            panel.alphaValue = 0.0
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.12
-                panel.animator().alphaValue = 1.0
-            }
-        }
-
-        let item = DispatchWorkItem { [weak self] in
-            guard let self,
-                  self.presentationGeneration == generation,
-                  !self.isShowingDragOverlay else { return }
-            let visiblePanels = self.panelsByDisplayID.values.filter(\.isVisible)
-            guard !visiblePanels.isEmpty else {
-                self.scheduleIdleBufferRelease()
-                return
-            }
-
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.18
-                for panel in visiblePanels {
-                    panel.animator().alphaValue = 0.0
+            for disp in displays {
+                if let focusDisplayID, disp.id != focusDisplayID {
+                    panelsByDisplayID[disp.displayID]?.orderOut(nil)
+                    continue
                 }
-            }, completionHandler: {
-                DispatchQueue.main.async {
-                    guard self.presentationGeneration == generation,
-                          !self.isShowingDragOverlay else { return }
-                    for panel in visiblePanels {
-                        panel.orderOut(nil)
-                    }
+                guard let panel = panelsByDisplayID[disp.displayID],
+                      let canvas = viewsByDisplayID[disp.displayID] else { continue }
+
+                let layout = config.activeLayout(for: disp)
+                canvas.configure(
+                    display: disp,
+                    layout: layout,
+                    highlightedZones: [],
+                    isActiveDisplay: true,
+                    accentColor: config.overlayColor.nsColor,
+                    masterOpacity: CGFloat(config.overlayOpacity),
+                    showDimensions: config.showZoneDimensionsOnHover,
+                    showHeaderBanner: true,
+                    bannerOverride: "Active Layout: \(layout.name) (\(layout.zones.count) Zones)"
+                )
+                panel.setFrame(disp.frameAppKit, display: true)
+                panel.alphaValue = 0.0
+                panel.orderFrontRegardless()
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.12
+                    panel.animator().alphaValue = 1.0
+                }
+            }
+
+            let item = DispatchWorkItem { [weak self] in
+                guard let self,
+                      self.presentationGeneration == generation,
+                      !self.isShowingDragOverlay else { return }
+                self.previewDismissWorkItem = nil
+                let visiblePanels = self.panelsByDisplayID.values.filter(\.isVisible)
+                guard !visiblePanels.isEmpty else {
                     self.scheduleIdleBufferRelease()
+                    return
                 }
-            })
+
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.18
+                    for panel in visiblePanels {
+                        panel.animator().alphaValue = 0.0
+                    }
+                }, completionHandler: {
+                    DispatchQueue.main.async {
+                        guard self.presentationGeneration == generation,
+                              !self.isShowingDragOverlay else { return }
+                        for panel in visiblePanels {
+                            panel.orderOut(nil)
+                        }
+                        self.scheduleIdleBufferRelease()
+                    }
+                })
+            }
+            previewDismissWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: item)
         }
-        previewDismissWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: item)
     }
 
     private func scheduleIdleBufferRelease() {
         idleReleaseWorkItem?.cancel()
+        idleReleaseWorkItem = nil
         guard !panelsByDisplayID.isEmpty else {
-            idleReleaseWorkItem = nil
             return
         }
 
         let generation = presentationGeneration
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.presentationGeneration == generation else { return }
+            self.idleReleaseWorkItem = nil
             self.releaseIdlePanels()
         }
         idleReleaseWorkItem = item
@@ -218,14 +230,16 @@ public final class ZoneOverlayController: ZoneOverlayPresenting {
             return
         }
 
-        for panel in panelsByDisplayID.values {
-            panel.orderOut(nil)
-            panel.contentView?.layer?.contents = nil
-            panel.contentView = nil
-            panel.close()
+        autoreleasepool {
+            for panel in panelsByDisplayID.values {
+                panel.orderOut(nil)
+                panel.contentView?.layer?.contents = nil
+                panel.contentView = nil
+                panel.close()
+            }
+            panelsByDisplayID.removeAll()
+            viewsByDisplayID.removeAll()
         }
-        panelsByDisplayID.removeAll()
-        viewsByDisplayID.removeAll()
         CATransaction.flush()
     }
 
