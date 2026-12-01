@@ -7,10 +7,31 @@ public struct TrackedWindow {
     public let axWindow: AXUIElement
     public let axApp: AXUIElement
     public let pid: pid_t
+    public let windowID: CGWindowID?
     public let windowKey: String
     public let bundleIdentifier: String
     public let appName: String
     public let title: String
+
+    public init(
+        axWindow: AXUIElement,
+        axApp: AXUIElement,
+        pid: pid_t,
+        windowID: CGWindowID? = nil,
+        windowKey: String,
+        bundleIdentifier: String,
+        appName: String,
+        title: String
+    ) {
+        self.axWindow = axWindow
+        self.axApp = axApp
+        self.pid = pid
+        self.windowID = windowID
+        self.windowKey = windowKey
+        self.bundleIdentifier = bundleIdentifier
+        self.appName = appName
+        self.title = title
+    }
 }
 
 /// Manages macOS Accessibility permissions, window discovery, reliable multi-display window snapping,
@@ -139,6 +160,12 @@ public final class AccessibilityService: ObservableObject {
             }
         }
 
+        // Strategy 3: Fallback to the frontmost focused window if cursor is within or on its border
+        if let focused = focusedWindow(excludedBundleIDs: excludedBundleIDs),
+           focused.frame.insetBy(dx: -8, dy: -8).contains(cgPoint) {
+            return focused
+        }
+
         return nil
     }
 
@@ -196,6 +223,21 @@ public final class AccessibilityService: ObservableObject {
     }
 
     // MARK: - Window Frame Reading & Snapping
+
+    /// Reads live WindowServer compositor bounds (`CGWindowListCopyWindowInfo`) in <0.1ms when `windowID`
+    /// is known, falling back to `AXUIElement` frame queries.
+    public func liveWindowFrame(for tracked: TrackedWindow) -> CGRect? {
+        if let wid = tracked.windowID,
+           wid != 0,
+           let infoList = CGWindowListCopyWindowInfo([.optionIncludingWindow], wid) as? [[String: Any]],
+           let entry = infoList.first,
+           let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+           let cgBounds = CGRect(dictionaryRepresentation: boundsDict),
+           cgBounds.width >= 40, cgBounds.height >= 40 {
+            return cgBounds
+        }
+        return frame(of: tracked.axWindow)
+    }
 
     public func frame(of axWindow: AXUIElement) -> CGRect? {
         guard let pos = position(of: axWindow),
@@ -534,7 +576,12 @@ public final class AccessibilityService: ObservableObject {
                 var wid: CGWindowID = 0
                 if getter(axWin, &wid) == .success, wid == targetWindowID,
                    isWindowMovable(axWin),
-                   let tracked = makeTrackedWindow(axWindow: axWin, pid: pid, excludedBundleIDs: excludedBundleIDs),
+                   let tracked = makeTrackedWindow(
+                       axWindow: axWin,
+                       pid: pid,
+                       excludedBundleIDs: excludedBundleIDs,
+                       knownWindowID: targetWindowID
+                   ),
                    let rect = frame(of: axWin) {
                     return (tracked, rect)
                 }
@@ -545,7 +592,12 @@ public final class AccessibilityService: ObservableObject {
         var best: (TrackedWindow, CGRect, CGFloat)?
         for axWin in axWins where isWindowMovable(axWin) {
             guard let rect = frame(of: axWin),
-                  let tracked = makeTrackedWindow(axWindow: axWin, pid: pid, excludedBundleIDs: excludedBundleIDs) else {
+                  let tracked = makeTrackedWindow(
+                      axWindow: axWin,
+                      pid: pid,
+                      excludedBundleIDs: excludedBundleIDs,
+                      knownWindowID: targetWindowID
+                  ) else {
                 continue
             }
             let diff = abs(rect.minX - targetBounds.minX) +
@@ -576,7 +628,8 @@ public final class AccessibilityService: ObservableObject {
     private func makeTrackedWindow(
         axWindow: AXUIElement,
         pid: pid_t,
-        excludedBundleIDs: Set<String>
+        excludedBundleIDs: Set<String>,
+        knownWindowID: CGWindowID? = nil
     ) -> TrackedWindow? {
         let runningApp = NSRunningApplication(processIdentifier: pid)
         let bundleID = runningApp?.bundleIdentifier ?? "pid.\(pid)"
@@ -586,9 +639,16 @@ public final class AccessibilityService: ObservableObject {
         let appName = runningApp?.localizedName ?? bundleID
         let title = stringAttribute(kAXTitleAttribute as CFString, of: axWindow) ?? ""
 
-        var wid: CGWindowID = 0
+        var resolvedWID: CGWindowID? = knownWindowID
+        if resolvedWID == nil || resolvedWID == 0 {
+            var wid: CGWindowID = 0
+            if let getter = axGetWindowID, getter(axWindow, &wid) == .success, wid != 0 {
+                resolvedWID = wid
+            }
+        }
+
         let windowKey: String
-        if let getter = axGetWindowID, getter(axWindow, &wid) == .success, wid != 0 {
+        if let wid = resolvedWID, wid != 0 {
             windowKey = "\(pid):wid:\(wid)"
         } else {
             let hash = CFHash(axWindow)
@@ -599,6 +659,7 @@ public final class AccessibilityService: ObservableObject {
             axWindow: axWindow,
             axApp: AXUIElementCreateApplication(pid),
             pid: pid,
+            windowID: resolvedWID,
             windowKey: windowKey,
             bundleIdentifier: bundleID,
             appName: appName,

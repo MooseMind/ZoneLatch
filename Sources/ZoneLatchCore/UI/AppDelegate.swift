@@ -101,7 +101,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Core Services Wiring
 
     private func setupServices() {
-        ConfigStore.shared.config.syncConnectedDisplays(ScreenGeometry.currentDisplays())
+        var initialConfig = ConfigStore.shared.config
+        if initialConfig.syncConnectedDisplays(ScreenGeometry.currentDisplays()) {
+            ConfigStore.shared.config = initialConfig
+        }
+
+        if initialConfig.launchAtLogin && !LaunchAtLoginManager.shared.isEnabled {
+            LaunchAtLoginManager.shared.setEnabled(true)
+        }
 
         dragMonitor = WindowDragMonitor(
             configStore: .shared,
@@ -152,7 +159,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { _ in
             ZoneOverlayController.shared.hideZones()
             let current = ScreenGeometry.currentDisplays()
-            ConfigStore.shared.config.syncConnectedDisplays(current)
+            var updated = ConfigStore.shared.config
+            if updated.syncConnectedDisplays(current) {
+                ConfigStore.shared.config = updated
+            }
             ZoneLogger.shared.info("Display configuration changed (\(current.count) active displays).")
         }
     }

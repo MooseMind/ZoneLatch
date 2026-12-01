@@ -36,6 +36,14 @@ public struct ZoneDefinition: Codable, Equatable, Hashable, Identifiable, Sendab
         self.rect = rect
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        number = (try? c.decodeIfPresent(Int.self, forKey: .number)) ?? 1
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        rect = try c.decode(NormalizedRect.self, forKey: .rect)
+    }
+
     public var displayTitle: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Zone \(number)" : name
     }
@@ -69,6 +77,20 @@ public struct ZoneLayout: Codable, Equatable, Hashable, Identifiable, Sendable {
         self.outerMargin = outerMargin
         self.zoneSpacing = zoneSpacing
         self.zones = zones
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "Custom Layout"
+        subtitle = (try? c.decodeIfPresent(String.self, forKey: .subtitle)) ?? ""
+        kind = (try? c.decodeIfPresent(LayoutKind.self, forKey: .kind)) ?? .grid
+        isBuiltIn = (try? c.decodeIfPresent(Bool.self, forKey: .isBuiltIn)) ?? false
+        outerMargin = (try? c.decodeIfPresent(Double.self, forKey: .outerMargin)) ?? 8
+        zoneSpacing = (try? c.decodeIfPresent(Double.self, forKey: .zoneSpacing)) ?? 8
+        zones = (try? c.decodeIfPresent([ZoneDefinition].self, forKey: .zones)) ?? [
+            ZoneDefinition(number: 1, rect: NormalizedRect(x: 0, y: 0, width: 1, height: 1))
+        ]
     }
 
     // MARK: - Hit Testing & Border Span Detection

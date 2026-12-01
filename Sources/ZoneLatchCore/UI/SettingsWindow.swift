@@ -326,7 +326,10 @@ public struct SettingsView: View {
             Section("System, Permissions & Updates") {
                 Toggle("Launch ZoneLatch at Login", isOn: Binding(
                     get: { launchAtLogin.isEnabled },
-                    set: { launchAtLogin.setEnabled($0) }
+                    set: { enabled in
+                        launchAtLogin.setEnabled(enabled)
+                        configStore.config.launchAtLogin = enabled
+                    }
                 ))
                 .toggleStyle(.checkbox)
 

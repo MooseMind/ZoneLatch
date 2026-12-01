@@ -23,6 +23,12 @@ echo "==> Stopping any running $APP_NAME instance..."
 pkill -x "$APP_NAME" 2>/dev/null || true
 sleep 0.4
 
+CONFIG_SUPPORT_DIR="$HOME/Library/Application Support/$APP_NAME"
+if [[ -f "$CONFIG_SUPPORT_DIR/config.json" ]]; then
+    cp "$CONFIG_SUPPORT_DIR/config.json" "$CONFIG_SUPPORT_DIR/config.pre-update.backup.json"
+    echo "==> Backed up user config to $CONFIG_SUPPORT_DIR/config.pre-update.backup.json"
+fi
+
 echo "==> Creating app bundle at $APP_BUNDLE..."
 mkdir -p "$INSTALL_DIR" "$LOGS_DIR"
 rm -rf "$APP_BUNDLE"

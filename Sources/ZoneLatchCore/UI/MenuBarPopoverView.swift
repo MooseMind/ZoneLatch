@@ -226,8 +226,9 @@ public struct MenuBarPopoverView: View {
             }
 
             ScrollView(.vertical, showsIndicators: false) {
+                let orderedLayouts = configStore.config.customLayouts + configStore.config.allLayouts.filter(\.isBuiltIn)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                    ForEach(configStore.config.allLayouts) { layout in
+                    ForEach(orderedLayouts) { layout in
                         let selected = (layout.id == activeLayout.id)
                         Button {
                             if let disp = activeDisplay {

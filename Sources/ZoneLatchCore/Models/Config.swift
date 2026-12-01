@@ -171,6 +171,18 @@ public struct SceneWindowEntry: Codable, Equatable, Hashable, Identifiable, Send
         self.outerMargin = outerMargin
         self.zoneSpacing = zoneSpacing
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        bundleIdentifier = (try? c.decodeIfPresent(String.self, forKey: .bundleIdentifier)) ?? ""
+        appName = (try? c.decodeIfPresent(String.self, forKey: .appName)) ?? "App"
+        windowTitleHint = (try? c.decodeIfPresent(String.self, forKey: .windowTitleHint)) ?? ""
+        displayID = (try? c.decodeIfPresent(String.self, forKey: .displayID)) ?? ""
+        normalizedRect = try c.decode(NormalizedRect.self, forKey: .normalizedRect)
+        outerMargin = (try? c.decodeIfPresent(Double.self, forKey: .outerMargin)) ?? 0
+        zoneSpacing = (try? c.decodeIfPresent(Double.self, forKey: .zoneSpacing)) ?? 0
+    }
 }
 
 public struct WorkspaceScene: Codable, Equatable, Hashable, Identifiable, Sendable {
@@ -189,6 +201,14 @@ public struct WorkspaceScene: Codable, Equatable, Hashable, Identifiable, Sendab
         self.name = name
         self.createdAt = createdAt
         self.entries = entries
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "Scene"
+        createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? Date()
+        entries = (try? c.decodeIfPresent([SceneWindowEntry].self, forKey: .entries)) ?? []
     }
 }
 
@@ -215,11 +235,22 @@ public struct RememberedDisplay: Codable, Equatable, Hashable, Identifiable, Sen
         self.lastSeenAt = lastSeenAt
         self.layoutID = layoutID
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        hardwareFingerprint = (try? c.decodeIfPresent(String.self, forKey: .hardwareFingerprint)) ?? id
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "Display"
+        lastResolution = (try? c.decodeIfPresent(String.self, forKey: .lastResolution)) ?? ""
+        lastSeenAt = (try? c.decodeIfPresent(Date.self, forKey: .lastSeenAt)) ?? Date()
+        layoutID = (try? c.decodeIfPresent(UUID.self, forKey: .layoutID)) ?? ZoneLayout.priorityGridID
+    }
 }
 
 public struct ZoneLatchConfig: Codable, Equatable, Sendable {
     public var version: Int
     public var isEnabled: Bool
+    public var launchAtLogin: Bool
     public var dragModifier: DragModifierChoice
     public var spanModifier: SpanModifierChoice
     public var enableZoneBorderSpanning: Bool
@@ -242,6 +273,7 @@ public struct ZoneLatchConfig: Codable, Equatable, Sendable {
     public init(
         version: Int = 1,
         isEnabled: Bool = true,
+        launchAtLogin: Bool = false,
         dragModifier: DragModifierChoice = .shift,
         spanModifier: SpanModifierChoice = .control,
         enableZoneBorderSpanning: Bool = true,
@@ -267,6 +299,7 @@ public struct ZoneLatchConfig: Codable, Equatable, Sendable {
     ) {
         self.version = version
         self.isEnabled = isEnabled
+        self.launchAtLogin = launchAtLogin
         self.dragModifier = dragModifier
         self.spanModifier = spanModifier
         self.enableZoneBorderSpanning = enableZoneBorderSpanning
@@ -287,32 +320,115 @@ public struct ZoneLatchConfig: Codable, Equatable, Sendable {
         self.scenes = scenes
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case version
+        case isEnabled
+        case launchAtLogin
+        case dragModifier
+        case spanModifier
+        case enableZoneBorderSpanning
+        case rightClickTogglesZonesWhileDragging
+        case scrollWheelCyclesLayoutsWhileDragging
+        case restoreSizeWhenDraggingOutOfZone
+        case enableGlobalHotkeys
+        case hotkeyChord
+        case overlayColor
+        case overlayOpacity
+        case showZoneDimensionsOnHover
+        case excludedBundleIDs
+        case customLayouts
+        case builtInOverrides
+        case displayLayouts
+        case rememberedDisplays
+        case defaultLayoutID
+        case scenes
+    }
+
+    private static func decodeSafe<T: Decodable>(
+        _ container: KeyedDecodingContainer<CodingKeys>,
+        forKey key: CodingKeys,
+        default defaultValue: T
+    ) -> T {
+        (try? container.decodeIfPresent(T.self, forKey: key)) ?? defaultValue
+    }
+
+    private static func decodeBuiltInOverrides(
+        from container: KeyedDecodingContainer<CodingKeys>
+    ) -> [UUID: ZoneLayout] {
+        guard container.contains(.builtInOverrides) else { return [:] }
+
+        // Format A: Clean JSON object { "<uuid>": ZoneLayout }
+        if let stringDict = try? container.decodeIfPresent([String: ZoneLayout].self, forKey: .builtInOverrides) {
+            var mapped: [UUID: ZoneLayout] = [:]
+            for (k, v) in stringDict {
+                if let uuid = UUID(uuidString: k) {
+                    mapped[uuid] = v
+                }
+            }
+            return mapped
+        }
+
+        // Format B: Swift's legacy [UUID, ZoneLayout, ...] unkeyed array encoding
+        if let legacyDict = try? container.decodeIfPresent([UUID: ZoneLayout].self, forKey: .builtInOverrides) {
+            return legacyDict
+        }
+
+        return [:]
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
-        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
-        dragModifier = try c.decodeIfPresent(DragModifierChoice.self, forKey: .dragModifier) ?? .shift
-        spanModifier = try c.decodeIfPresent(SpanModifierChoice.self, forKey: .spanModifier) ?? .control
-        enableZoneBorderSpanning = try c.decodeIfPresent(Bool.self, forKey: .enableZoneBorderSpanning) ?? true
-        rightClickTogglesZonesWhileDragging = try c.decodeIfPresent(Bool.self, forKey: .rightClickTogglesZonesWhileDragging) ?? true
-        scrollWheelCyclesLayoutsWhileDragging = try c.decodeIfPresent(Bool.self, forKey: .scrollWheelCyclesLayoutsWhileDragging) ?? true
-        restoreSizeWhenDraggingOutOfZone = try c.decodeIfPresent(Bool.self, forKey: .restoreSizeWhenDraggingOutOfZone) ?? false
-        enableGlobalHotkeys = try c.decodeIfPresent(Bool.self, forKey: .enableGlobalHotkeys) ?? true
-        hotkeyChord = try c.decodeIfPresent(HotkeyChordChoice.self, forKey: .hotkeyChord) ?? .ctrlOption
-        overlayColor = try c.decodeIfPresent(OverlayThemeColor.self, forKey: .overlayColor) ?? .oceanBlue
-        overlayOpacity = try c.decodeIfPresent(Double.self, forKey: .overlayOpacity) ?? 0.90
-        showZoneDimensionsOnHover = try c.decodeIfPresent(Bool.self, forKey: .showZoneDimensionsOnHover) ?? true
-        excludedBundleIDs = try c.decodeIfPresent([String].self, forKey: .excludedBundleIDs) ?? [
+        version = Self.decodeSafe(c, forKey: .version, default: 1)
+        isEnabled = Self.decodeSafe(c, forKey: .isEnabled, default: true)
+        launchAtLogin = Self.decodeSafe(c, forKey: .launchAtLogin, default: false)
+        dragModifier = Self.decodeSafe(c, forKey: .dragModifier, default: .shift)
+        spanModifier = Self.decodeSafe(c, forKey: .spanModifier, default: .control)
+        enableZoneBorderSpanning = Self.decodeSafe(c, forKey: .enableZoneBorderSpanning, default: true)
+        rightClickTogglesZonesWhileDragging = Self.decodeSafe(c, forKey: .rightClickTogglesZonesWhileDragging, default: true)
+        scrollWheelCyclesLayoutsWhileDragging = Self.decodeSafe(c, forKey: .scrollWheelCyclesLayoutsWhileDragging, default: true)
+        restoreSizeWhenDraggingOutOfZone = Self.decodeSafe(c, forKey: .restoreSizeWhenDraggingOutOfZone, default: false)
+        enableGlobalHotkeys = Self.decodeSafe(c, forKey: .enableGlobalHotkeys, default: true)
+        hotkeyChord = Self.decodeSafe(c, forKey: .hotkeyChord, default: .ctrlOption)
+        overlayColor = Self.decodeSafe(c, forKey: .overlayColor, default: .oceanBlue)
+        overlayOpacity = Self.decodeSafe(c, forKey: .overlayOpacity, default: 0.90)
+        showZoneDimensionsOnHover = Self.decodeSafe(c, forKey: .showZoneDimensionsOnHover, default: true)
+        excludedBundleIDs = Self.decodeSafe(c, forKey: .excludedBundleIDs, default: [
             "com.apple.Spotlight",
             "com.apple.controlcenter",
             "com.apple.notificationcenterui"
-        ]
-        customLayouts = try c.decodeIfPresent([ZoneLayout].self, forKey: .customLayouts) ?? []
-        builtInOverrides = try c.decodeIfPresent([UUID: ZoneLayout].self, forKey: .builtInOverrides) ?? [:]
-        displayLayouts = try c.decodeIfPresent([String: UUID].self, forKey: .displayLayouts) ?? [:]
-        rememberedDisplays = try c.decodeIfPresent([String: RememberedDisplay].self, forKey: .rememberedDisplays) ?? [:]
-        defaultLayoutID = try c.decodeIfPresent(UUID.self, forKey: .defaultLayoutID) ?? ZoneLayout.priorityGridID
-        scenes = try c.decodeIfPresent([WorkspaceScene].self, forKey: .scenes) ?? []
+        ])
+        customLayouts = Self.decodeSafe(c, forKey: .customLayouts, default: [])
+        builtInOverrides = Self.decodeBuiltInOverrides(from: c)
+        displayLayouts = Self.decodeSafe(c, forKey: .displayLayouts, default: [:])
+        rememberedDisplays = Self.decodeSafe(c, forKey: .rememberedDisplays, default: [:])
+        defaultLayoutID = Self.decodeSafe(c, forKey: .defaultLayoutID, default: ZoneLayout.priorityGridID)
+        scenes = Self.decodeSafe(c, forKey: .scenes, default: [])
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(isEnabled, forKey: .isEnabled)
+        try c.encode(launchAtLogin, forKey: .launchAtLogin)
+        try c.encode(dragModifier, forKey: .dragModifier)
+        try c.encode(spanModifier, forKey: .spanModifier)
+        try c.encode(enableZoneBorderSpanning, forKey: .enableZoneBorderSpanning)
+        try c.encode(rightClickTogglesZonesWhileDragging, forKey: .rightClickTogglesZonesWhileDragging)
+        try c.encode(scrollWheelCyclesLayoutsWhileDragging, forKey: .scrollWheelCyclesLayoutsWhileDragging)
+        try c.encode(restoreSizeWhenDraggingOutOfZone, forKey: .restoreSizeWhenDraggingOutOfZone)
+        try c.encode(enableGlobalHotkeys, forKey: .enableGlobalHotkeys)
+        try c.encode(hotkeyChord, forKey: .hotkeyChord)
+        try c.encode(overlayColor, forKey: .overlayColor)
+        try c.encode(overlayOpacity, forKey: .overlayOpacity)
+        try c.encode(showZoneDimensionsOnHover, forKey: .showZoneDimensionsOnHover)
+        try c.encode(excludedBundleIDs, forKey: .excludedBundleIDs)
+        try c.encode(customLayouts, forKey: .customLayouts)
+        let stringOverrides = Dictionary(uniqueKeysWithValues: builtInOverrides.map { ($0.key.uuidString, $0.value) })
+        try c.encode(stringOverrides, forKey: .builtInOverrides)
+        try c.encode(displayLayouts, forKey: .displayLayouts)
+        try c.encode(rememberedDisplays, forKey: .rememberedDisplays)
+        try c.encode(defaultLayoutID, forKey: .defaultLayoutID)
+        try c.encode(scenes, forKey: .scenes)
     }
 
     public var allLayouts: [ZoneLayout] {
@@ -383,19 +499,33 @@ public struct ZoneLatchConfig: Codable, Equatable, Sendable {
         }
     }
 
-    public mutating func syncConnectedDisplays(_ displays: [DisplayDescriptor]) {
+    @discardableResult
+    public mutating func syncConnectedDisplays(_ displays: [DisplayDescriptor]) -> Bool {
+        var didChange = false
         for disp in displays {
             let resolved = activeLayout(for: disp)
-            displayLayouts[disp.id] = resolved.id
-            rememberedDisplays[disp.id] = RememberedDisplay(
-                id: disp.id,
-                hardwareFingerprint: disp.hardwareFingerprint,
-                name: disp.name,
-                lastResolution: disp.resolutionSummary,
-                lastSeenAt: Date(),
-                layoutID: resolved.id
-            )
+            if displayLayouts[disp.id] != resolved.id {
+                displayLayouts[disp.id] = resolved.id
+                didChange = true
+            }
+            let existing = rememberedDisplays[disp.id]
+            if existing == nil ||
+               existing?.hardwareFingerprint != disp.hardwareFingerprint ||
+               existing?.name != disp.name ||
+               existing?.lastResolution != disp.resolutionSummary ||
+               existing?.layoutID != resolved.id {
+                rememberedDisplays[disp.id] = RememberedDisplay(
+                    id: disp.id,
+                    hardwareFingerprint: disp.hardwareFingerprint,
+                    name: disp.name,
+                    lastResolution: disp.resolutionSummary,
+                    lastSeenAt: Date(),
+                    layoutID: resolved.id
+                )
+                didChange = true
+            }
         }
+        return didChange
     }
 
     public mutating func forgetDisplay(id: String) {
@@ -440,6 +570,9 @@ public final class ConfigStore: ObservableObject {
     }
 
     public let configURL: URL
+    public var backupURL: URL {
+        configURL.deletingLastPathComponent().appendingPathComponent("config.backup.json")
+    }
     private var isLoading = false
 
     public init(customURL: URL? = nil) {
@@ -457,16 +590,47 @@ public final class ConfigStore: ObservableObject {
     }
 
     public static func load(from url: URL) -> ZoneLatchConfig {
-        guard let data = try? Data(contentsOf: url) else {
+        let fm = FileManager.default
+        let backupURL = url.deletingLastPathComponent().appendingPathComponent("config.backup.json")
+
+        guard fm.fileExists(atPath: url.path) else {
+            if let backupData = try? Data(contentsOf: backupURL),
+               let recovered = decodeConfig(from: backupData) {
+                ZoneLogger.shared.warn("Missing config at \(url.path); recovered from \(backupURL.lastPathComponent).")
+                return recovered
+            }
             return ZoneLatchConfig()
         }
+
+        do {
+            let data = try Data(contentsOf: url)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode(ZoneLatchConfig.self, from: data)
+        } catch {
+            ZoneLogger.shared.error("Failed to decode config at \(url.path): \(error)")
+
+            // Preserve the unreadable file before ever recovering or falling back
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime]
+            let stamp = formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            let corruptURL = url.deletingLastPathComponent()
+                .appendingPathComponent("config.corrupt-\(stamp).json")
+            try? fm.copyItem(at: url, to: corruptURL)
+
+            if let backupData = try? Data(contentsOf: backupURL),
+               let recovered = decodeConfig(from: backupData) {
+                ZoneLogger.shared.warn("Recovered config from backup \(backupURL.path) (corrupt copy saved to \(corruptURL.lastPathComponent)).")
+                return recovered
+            }
+            return ZoneLatchConfig()
+        }
+    }
+
+    private static func decodeConfig(from data: Data) -> ZoneLatchConfig? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let decoded = try? decoder.decode(ZoneLatchConfig.self, from: data) {
-            return decoded
-        }
-        ZoneLogger.shared.warn("Failed to decode config at \(url.path); falling back to defaults.")
-        return ZoneLatchConfig()
+        return try? decoder.decode(ZoneLatchConfig.self, from: data)
     }
 
     public func reload() {
@@ -479,11 +643,20 @@ public final class ConfigStore: ObservableObject {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
+        let fm = FileManager.default
         do {
-            try FileManager.default.createDirectory(
+            try fm.createDirectory(
                 at: configURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
+            // Keep a rolling last-known-good backup before overwriting an existing valid config
+            if fm.fileExists(atPath: configURL.path),
+               let existingData = try? Data(contentsOf: configURL),
+               !existingData.isEmpty,
+               Self.decodeConfig(from: existingData) != nil {
+                try? fm.removeItem(at: backupURL)
+                try? fm.copyItem(at: configURL, to: backupURL)
+            }
             let data = try encoder.encode(config)
             try data.write(to: configURL, options: .atomic)
         } catch {

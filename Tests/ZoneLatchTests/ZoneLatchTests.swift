@@ -339,4 +339,112 @@ final class ZoneLatchTests: XCTestCase {
         XCTAssertEqual(v110, "### Added\n- Multi-display quick jump")
         XCTAssertNil(UpdateChecker.extractChangelogSection(forVersion: "9.9.9", from: sampleChangelog))
     }
+
+    // MARK: - Drag Motion Classification & Resilient Config Migration
+
+    func testDragMotionClassification() {
+        let initial = CGRect(x: 400, y: 200, width: 1200, height: 800)
+
+        XCTAssertEqual(
+            WindowDragMonitor.classifyMotion(initial: initial, current: CGRect(x: 401, y: 201, width: 1200, height: 800)),
+            .stationary
+        )
+        XCTAssertEqual(
+            WindowDragMonitor.classifyMotion(initial: initial, current: CGRect(x: 410, y: 204, width: 1200, height: 800)),
+            .moved
+        )
+        XCTAssertEqual(
+            WindowDragMonitor.classifyMotion(initial: initial, current: CGRect(x: 400, y: 200, width: 1220, height: 800)),
+            .resized
+        )
+    }
+
+    func testLegacyBuiltInOverridesArrayAndResilientDecode() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("ZoneLatchLegacy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let legacyJSON = """
+        {
+          "builtInOverrides": [
+            "10000000-0000-0000-0000-000000000001",
+            {
+              "id": "10000000-0000-0000-0000-000000000001",
+              "isBuiltIn": true,
+              "kind": "grid",
+              "name": "Priority Grid",
+              "outerMargin": 0,
+              "subtitle": "Customized",
+              "zoneSpacing": 4,
+              "zones": [
+                { "name": "Left", "number": 1, "rect": { "x": 0, "y": 0, "width": 0.27, "height": 1 } },
+                { "name": "Main", "number": 2, "rect": { "x": 0.27, "y": 0, "width": 0.48, "height": 1 } },
+                { "name": "Right", "number": 3, "rect": { "x": 0.75, "y": 0, "width": 0.25, "height": 1 } }
+              ]
+            }
+          ],
+          "customLayouts": [
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "isBuiltIn": false,
+              "kind": "grid",
+              "name": "My Custom Strip",
+              "outerMargin": 6,
+              "zoneSpacing": 6,
+              "zones": [
+                { "name": "A", "number": 1, "rect": { "x": 0, "y": 0, "width": 0.5, "height": 1 } },
+                { "name": "B", "number": 2, "rect": { "x": 0.5, "y": 0, "width": 0.5, "height": 1 } }
+              ]
+            }
+          ],
+          "displayLayouts": {
+            "disp-1": "22222222-2222-2222-2222-222222222222"
+          },
+          "overlayColor": "nonExistentFutureColor",
+          "restoreSizeWhenDraggingOutOfZone": true
+        }
+        """.data(using: .utf8)!
+
+        let cfgURL = tmpDir.appendingPathComponent("config.json")
+        try legacyJSON.write(to: cfgURL)
+
+        let store = ConfigStore(customURL: cfgURL)
+        XCTAssertEqual(store.config.restoreSizeWhenDraggingOutOfZone, true)
+        XCTAssertEqual(store.config.overlayColor, .oceanBlue) // Fallback for unknown enum only
+        XCTAssertEqual(store.config.customLayouts.map(\.name), ["My Custom Strip"])
+        XCTAssertEqual(store.config.builtInOverrides[ZoneLayout.priorityGridID]?.outerMargin, 0)
+        XCTAssertEqual(store.config.builtInOverrides[ZoneLayout.priorityGridID]?.zones.first?.rect.width, 0.27)
+        XCTAssertEqual(store.config.activeLayout(forDisplayID: "disp-1").name, "My Custom Strip")
+    }
+
+    func testConfigBackupRecoveryOnCorruptFile() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("ZoneLatchBackup-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let cfgURL = tmpDir.appendingPathComponent("config.json")
+        let store = ConfigStore(customURL: cfgURL)
+        let custom = ZoneLayout(
+            name: "Preserved Layout",
+            kind: .grid,
+            isBuiltIn: false,
+            outerMargin: 4,
+            zoneSpacing: 4,
+            zones: [ZoneDefinition(number: 1, rect: NormalizedRect(x: 0, y: 0, width: 1, height: 1))]
+        )
+        store.config.upsertLayout(custom)
+        // Trigger a second save so config.backup.json captures the valid custom layout
+        store.config.restoreSizeWhenDraggingOutOfZone = true
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.backupURL.path))
+
+        // Corrupt config.json
+        try "{broken".data(using: .utf8)!.write(to: cfgURL)
+
+        let recoveredStore = ConfigStore(customURL: cfgURL)
+        XCTAssertEqual(recoveredStore.config.customLayouts.map(\.name), ["Preserved Layout"])
+
+        let files = try FileManager.default.contentsOfDirectory(atPath: tmpDir.path)
+        XCTAssertTrue(files.contains { $0.hasPrefix("config.corrupt-") && $0.hasSuffix(".json") })
+    }
 }

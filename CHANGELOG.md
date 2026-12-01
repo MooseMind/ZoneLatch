@@ -2,6 +2,19 @@
 
 All notable changes to ZoneLatch are documented in this file.
 
+## [1.0.1] - 2026-11-30
+
+### Fixed
+- **Mid-Drag Shift Activation Now Works Anytime:** Pressing `⇧` *after* grabbing and moving a window now reliably reveals the zone overlay immediately. `WindowDragMonitor` now polls live hardware modifier flags via `CGEventSource.flagsState(.combinedSessionState)` with a 60Hz active-drag-only heartbeat (`0%` idle CPU) and checks fast Quartz compositor bounds (`CGWindowListCopyWindowInfo(.optionIncludingWindow)`), bypassing macOS WindowServer's stale `NSEvent` modifier snapshots and suppressed global `.flagsChanged` events during native titlebar drags.
+- **No Premature Drag Cancellation on Ultrawide Displays:** Removed the aggressive `130 pt` cursor-distance abort on fast flicks across wide monitors before window movement is confirmed.
+- **Preserved Settings, Custom Layouts & Login Item Across Updates:**
+  - Replaced all-or-nothing `config.json` decoding with fault-tolerant field-level decoding (`decodeIfPresent` + safe per-field fallbacks) and dual decoding for both legacy array-encoded `builtInOverrides` and JSON object format.
+  - Added rolling `config.backup.json` snapshots before every write, `config.pre-update.backup.json` snapshots in `scripts/install.sh`, and automatic backup recovery (saving unreadable files to `config.corrupt-<timestamp>.json` instead of silently overwriting user settings).
+  - Avoided unnecessary `config.json` rewrites on startup when display metadata hasn't changed, and persisted `launchAtLogin` so Login Item registration survives app bundle replacements.
+
+### Improved
+- **Custom Layouts Shown First in Menu Bar Popover:** User-created custom layouts now appear at the top of the menu bar popover grid ahead of built-in templates.
+
 ## [1.0.0] - 2026-11-30
 
 ### Added
