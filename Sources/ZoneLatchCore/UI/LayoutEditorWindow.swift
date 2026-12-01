@@ -240,31 +240,39 @@ public struct LayoutEditorView: View {
                 .padding(.top, 12)
             }
 
-            List(selection: Binding(
-                get: { viewModel.selectedLayoutID },
-                set: { if let id = $0 { viewModel.selectLayout(id: id) } }
-            )) {
-                Section("Built-In Templates") {
-                    ForEach(configStore.config.allLayouts.filter(\.isBuiltIn)) { item in
-                        sidebarRow(for: item)
-                            .tag(item.id)
-                    }
-                }
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("BUILT-IN TEMPLATES")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 4)
 
-                Section("Custom Layouts") {
+                    ForEach(configStore.config.allLayouts.filter(\.isBuiltIn)) { item in
+                        sidebarItemButton(for: item)
+                    }
+
+                    Text("CUSTOM LAYOUTS")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 10)
+
                     if configStore.config.customLayouts.isEmpty {
                         Text("Click + Grid or + Canvas below to create a custom layout.")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
                     } else {
                         ForEach(configStore.config.customLayouts) { item in
-                            sidebarRow(for: item)
-                                .tag(item.id)
+                            sidebarItemButton(for: item)
                         }
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             }
-            .listStyle(.sidebar)
 
             Divider()
 
@@ -302,6 +310,28 @@ public struct LayoutEditorView: View {
             .padding(.bottom, 10)
         }
         .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private func sidebarItemButton(for item: ZoneLayout) -> some View {
+        let isEditing = (item.id == viewModel.selectedLayoutID)
+        return Button {
+            viewModel.selectLayout(id: item.id)
+        } label: {
+            sidebarRow(for: item)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isEditing ? accentColor.opacity(0.14) : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(isEditing ? accentColor.opacity(0.55) : Color.clear, lineWidth: 1.2)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func sidebarRow(for item: ZoneLayout) -> some View {

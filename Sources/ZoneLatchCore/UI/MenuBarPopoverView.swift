@@ -9,8 +9,10 @@ public struct MenuBarPopoverView: View {
     let onOpenSettings: () -> Void
     let onOpenUpdate: ((AppReleaseInfo) -> Void)?
     let onDismissPopover: () -> Void
+    private let overrideDisplays: [DisplayDescriptor]?
+    private let forceTrustedDisplay: Bool
 
-    @State private var displays: [DisplayDescriptor] = ScreenGeometry.currentDisplays()
+    @State private var displays: [DisplayDescriptor]
     @State private var selectedDisplayID: String = ""
     @State private var newSceneName: String = ""
     @State private var isCreatingScene: Bool = false
@@ -18,6 +20,8 @@ public struct MenuBarPopoverView: View {
     public init(
         configStore: ConfigStore = .shared,
         accessibility: AccessibilityService = .shared,
+        overrideDisplays: [DisplayDescriptor]? = nil,
+        forceTrustedDisplay: Bool = false,
         onOpenEditor: @escaping (ZoneLayout?) -> Void,
         onOpenSettings: @escaping () -> Void,
         onOpenUpdate: ((AppReleaseInfo) -> Void)? = nil,
@@ -25,10 +29,15 @@ public struct MenuBarPopoverView: View {
     ) {
         self.configStore = configStore
         self.accessibility = accessibility
+        self.overrideDisplays = overrideDisplays
+        self.forceTrustedDisplay = forceTrustedDisplay
         self.onOpenEditor = onOpenEditor
         self.onOpenSettings = onOpenSettings
         self.onOpenUpdate = onOpenUpdate
         self.onDismissPopover = onDismissPopover
+        let initial = overrideDisplays ?? ScreenGeometry.currentDisplays()
+        self._displays = State(initialValue: initial)
+        self._selectedDisplayID = State(initialValue: initial.first?.id ?? "")
     }
 
     private var activeDisplay: DisplayDescriptor? {
@@ -50,7 +59,7 @@ public struct MenuBarPopoverView: View {
         VStack(alignment: .leading, spacing: 12) {
             headerBar
 
-            if !accessibility.isAccessibilityTrusted {
+            if !accessibility.isAccessibilityTrusted && !forceTrustedDisplay {
                 accessibilityBanner
             }
 
@@ -75,6 +84,7 @@ public struct MenuBarPopoverView: View {
         .padding(14)
         .frame(width: 380)
         .onAppear {
+            guard overrideDisplays == nil else { return }
             _ = accessibility.refreshTrustStatus()
             displays = ScreenGeometry.currentDisplays()
             if selectedDisplayID.isEmpty || !displays.contains(where: { $0.id == selectedDisplayID }) {
@@ -83,6 +93,7 @@ public struct MenuBarPopoverView: View {
             Task { await updateManager.checkForUpdates(manual: false) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            guard overrideDisplays == nil else { return }
             displays = ScreenGeometry.currentDisplays()
             if !displays.contains(where: { $0.id == selectedDisplayID }) {
                 selectedDisplayID = displays.first?.id ?? ""
@@ -266,7 +277,7 @@ public struct MenuBarPopoverView: View {
                 }
                 .padding(.vertical, 2)
             }
-            .frame(maxHeight: 220)
+            .frame(height: 290)
         }
     }
 

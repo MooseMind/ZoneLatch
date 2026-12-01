@@ -10,7 +10,7 @@ public final class SettingsWindowController: NSWindowController {
         let win = NSWindow(contentViewController: hosting)
         win.title = "ZoneLatch Settings"
         win.styleMask = [.titled, .closable, .miniaturizable]
-        win.setContentSize(NSSize(width: 580, height: 470))
+        win.setContentSize(NSSize(width: 620, height: 590))
         win.center()
         win.isReleasedWhenClosed = false
         super.init(window: win)
@@ -30,38 +30,73 @@ public final class SettingsWindowController: NSWindowController {
     }
 }
 
+public enum SettingsTab: String, CaseIterable, Hashable {
+    case dragging
+    case displays
+    case shortcuts
+    case system
+}
+
 public struct SettingsView: View {
-    @ObservedObject private var configStore: ConfigStore = .shared
+    @ObservedObject private var configStore: ConfigStore
     @ObservedObject private var accessibility: AccessibilityService = .shared
     @ObservedObject private var launchAtLogin: LaunchAtLoginManager = .shared
     @ObservedObject private var updateManager: UpdateManager = .shared
 
-    @State private var newExcludedBundleID: String = ""
-    @State private var connectedDisplays: [DisplayDescriptor] = ScreenGeometry.currentDisplays()
+    private let overrideDisplays: [DisplayDescriptor]?
+    private let forceTrustedDisplay: Bool
 
-    public init() {}
+    @State private var selectedTab: SettingsTab
+    @State private var newExcludedBundleID: String = ""
+    @State private var connectedDisplays: [DisplayDescriptor]
+
+    public init(
+        configStore: ConfigStore = .shared,
+        overrideDisplays: [DisplayDescriptor]? = nil,
+        initialTab: SettingsTab = .dragging,
+        forceTrustedDisplay: Bool = false
+    ) {
+        self._configStore = ObservedObject(wrappedValue: configStore)
+        self.overrideDisplays = overrideDisplays
+        self.forceTrustedDisplay = forceTrustedDisplay
+        self._selectedTab = State(initialValue: initialTab)
+        self._connectedDisplays = State(initialValue: overrideDisplays ?? ScreenGeometry.currentDisplays())
+    }
 
     public var body: some View {
-        TabView {
-            draggingTab
-                .tabItem { Label("Dragging & Span", systemImage: "hand.draw") }
+        VStack(spacing: 0) {
+            Picker("", selection: $selectedTab) {
+                Text("Dragging & Span").tag(SettingsTab.dragging)
+                Text("Displays").tag(SettingsTab.displays)
+                Text("Keyboard").tag(SettingsTab.shortcuts)
+                Text("System & Updates").tag(SettingsTab.system)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
 
-            displaysTab
-                .tabItem { Label("Displays", systemImage: "display.2") }
+            Divider()
 
-            shortcutsTab
-                .tabItem { Label("Keyboard", systemImage: "command") }
-
-            appearanceAndAppsTab
-                .tabItem { Label("Appearance & System", systemImage: "paintbrush") }
+            Group {
+                switch selectedTab {
+                case .dragging: draggingTab
+                case .displays: displaysTab
+                case .shortcuts: shortcutsTab
+                case .system: appearanceAndAppsTab
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(16)
-        .frame(width: 600, height: 485)
+        .frame(width: 620, height: 590)
         .onAppear {
+            guard overrideDisplays == nil else { return }
             connectedDisplays = ScreenGeometry.currentDisplays()
             configStore.config.syncConnectedDisplays(connectedDisplays)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            guard overrideDisplays == nil else { return }
             connectedDisplays = ScreenGeometry.currentDisplays()
             configStore.config.syncConnectedDisplays(connectedDisplays)
         }
@@ -86,6 +121,12 @@ public struct SettingsView: View {
             }
         }
         return byFingerprint.values.sorted { $0.lastSeenAt > $1.lastSeenAt }
+    }
+
+    private func layoutPickerLabel(_ layout: ZoneLayout) -> String {
+        layout.name.contains("(\(layout.zones.count))")
+            ? layout.name
+            : "\(layout.name) (\(layout.zones.count) zones)"
     }
 
     private var displaysTab: some View {
@@ -115,11 +156,11 @@ public struct SettingsView: View {
                             }
                         )) {
                             ForEach(configStore.config.allLayouts) { layout in
-                                Text("\(layout.name) (\(layout.zones.count))").tag(layout.id)
+                                Text(layoutPickerLabel(layout)).tag(layout.id)
                             }
                         }
                         .labelsHidden()
-                        .frame(width: 210)
+                        .frame(width: 215)
                     }
                 }
             }
@@ -150,11 +191,11 @@ public struct SettingsView: View {
                                 }
                             )) {
                                 ForEach(configStore.config.allLayouts) { layout in
-                                    Text("\(layout.name) (\(layout.zones.count))").tag(layout.id)
+                                    Text(layoutPickerLabel(layout)).tag(layout.id)
                                 }
                             }
                             .labelsHidden()
-                            .frame(width: 195)
+                            .frame(width: 200)
 
                             Button(role: .destructive) {
                                 configStore.config.forgetDisplay(id: item.id)
@@ -172,7 +213,7 @@ public struct SettingsView: View {
             Section("Fallback Default for Brand-New Monitors") {
                 Picker("Default Layout:", selection: $configStore.config.defaultLayoutID) {
                     ForEach(configStore.config.allLayouts) { layout in
-                        Text("\(layout.name) (\(layout.zones.count) zones)").tag(layout.id)
+                        Text(layoutPickerLabel(layout)).tag(layout.id)
                     }
                 }
             }
@@ -204,9 +245,13 @@ public struct SettingsView: View {
 
             Section("Advanced Drag Options") {
                 Toggle("Span two adjacent zones when hovering on their shared border", isOn: $configStore.config.enableZoneBorderSpanning)
+                    .toggleStyle(.checkbox)
                 Toggle("Right-click while dragging a window toggles zone snapping", isOn: $configStore.config.rightClickTogglesZonesWhileDragging)
+                    .toggleStyle(.checkbox)
                 Toggle("Scroll wheel while holding modifier mid-drag cycles active layout", isOn: $configStore.config.scrollWheelCyclesLayoutsWhileDragging)
+                    .toggleStyle(.checkbox)
                 Toggle("Restore pre-snap window size when dragging out without snapping", isOn: $configStore.config.restoreSizeWhenDraggingOutOfZone)
+                    .toggleStyle(.checkbox)
             }
         }
         .formStyle(.grouped)
@@ -275,6 +320,7 @@ public struct SettingsView: View {
                 }
 
                 Toggle("Show target pixel dimensions inside hovered zone", isOn: $configStore.config.showZoneDimensionsOnHover)
+                    .toggleStyle(.checkbox)
             }
 
             Section("System, Permissions & Updates") {
@@ -282,17 +328,19 @@ public struct SettingsView: View {
                     get: { launchAtLogin.isEnabled },
                     set: { launchAtLogin.setEnabled($0) }
                 ))
+                .toggleStyle(.checkbox)
 
                 HStack {
+                    let trusted = accessibility.isAccessibilityTrusted || forceTrustedDisplay
                     Label(
-                        accessibility.isAccessibilityTrusted ? "Accessibility Granted" : "Accessibility Not Granted",
-                        systemImage: accessibility.isAccessibilityTrusted ? "checkmark.shield.fill" : "exclamationmark.triangle.fill"
+                        trusted ? "Accessibility Granted" : "Accessibility Not Granted",
+                        systemImage: trusted ? "checkmark.shield.fill" : "exclamationmark.triangle.fill"
                     )
-                    .foregroundStyle(accessibility.isAccessibilityTrusted ? .green : .orange)
+                    .foregroundStyle(trusted ? .green : .orange)
 
                     Spacer()
 
-                    if !accessibility.isAccessibilityTrusted {
+                    if !trusted {
                         Button("Grant Access…") {
                             accessibility.promptForAccessibilityAccess()
                         }
@@ -337,6 +385,9 @@ public struct SettingsView: View {
                             ReleaseNotesWindowController.shared.present(mode: .whatsNew(version: current.version, notes: current.notes))
                         }
                         .controlSize(.small)
+                    } else if forceTrustedDisplay {
+                        Button("What's New") {}
+                            .controlSize(.small)
                     }
 
                     Button(updateManager.isCheckingForUpdates ? "Checking…" : "Check Now") {
