@@ -5,7 +5,7 @@
 <h1 align="center">ZoneLatch</h1>
 
 <p align="center">
-  A lightweight, zero-dependency macOS menu bar window manager that brings Microsoft PowerToys <strong>FancyZones</strong> to the Mac—custom grid &amp; canvas zones, <code>⇧ + Drag</code> snapping, multi-zone spanning, and port-independent per-monitor memory.
+  A lightweight, zero-dependency macOS menu bar window manager that brings Microsoft PowerToys <strong>FancyZones</strong> to the Mac custom grid &amp; canvas zones, <code>⇧ + Drag</code> snapping, multi-zone spanning, and port-independent per-monitor memory.
 </p>
 
 <p align="center">
